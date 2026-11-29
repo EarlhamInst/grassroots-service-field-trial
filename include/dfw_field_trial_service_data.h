@@ -294,6 +294,11 @@ typedef struct /*DFW_FIELD_TRIAL_SERVICE_LOCAL*/ FieldTrialServiceData
 	uint32 dftsd_max_thumbnail_height;
 
 
+
+	const char *dftsd_media_path_s;
+
+	const char *dftsd_media_url_s;
+
 } FieldTrialServiceData;
 
 
