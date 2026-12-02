@@ -119,7 +119,7 @@ static const char * const S_THUMBNAILS_DIR_S = "thumbnails";
 
 
 
-OperationStatus RunImportImages (const char * const import_path_s, const FieldTrialServiceData * const data_p)
+OperationStatus RunImportImages (const char * const import_path_s, ServiceJob *job_p, const FieldTrialServiceData * const data_p)
 {
 	OperationStatus status = OS_FAILED_TO_START;
 	LinkedList *files_p = NULL;
@@ -167,14 +167,22 @@ OperationStatus RunImportImages (const char * const import_path_s, const FieldTr
 							while (node_p)
 								{
 									const char * const full_image_filename_s = node_p -> sln_string_s;
-									LinkedList *parts_p = ParseStringToStringLinkedList (full_image_filename_s, delimiter_s, false);
+									const char *local_image_filename_s = GetReadOnlyFilenameOnly (full_image_filename_s);
+									LinkedList *parts_p = NULL;
+
+									if (!local_image_filename_s)
+										{
+											local_image_filename_s = full_image_filename_s;
+										}
+
+									parts_p = ParseStringToStringLinkedList (local_image_filename_s, delimiter_s, false);
 
 									if (parts_p)
 										{
 											if (parts_p -> ll_size >= PA_PLOT)
 												{
 													StringListNode *parts_node_p = (StringListNode *) (parts_p -> ll_head_p);
-													char *code_s = GetFilenameOnly (parts_node_p -> sln_string_s);
+													const char *code_s = parts_node_p -> sln_string_s;
 
 													if (code_s)
 														{
@@ -199,7 +207,19 @@ OperationStatus RunImportImages (const char * const import_path_s, const FieldTr
 																		}
 																	else
 																		{
+																			char *error_s = ConcatenateVarargsStrings ("Failed to find study with code ", code_s, NULL);
 
+																			if (error_s)
+																				{
+																					AddGeneralErrorMessageToServiceJob (job_p, error_s);
+																					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, error_s);
+																					FreeCopiedString (error_s);
+																				}
+																			else
+																				{
+																					AddGeneralErrorMessageToServiceJob (job_p, "Failed to find study for given code");
+																					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to find study with code \"%s\"", code_s);
+																				}
 																		}
 
 																}		/* if (strcmp (parts_node_p -> sln_string_s, current_code_s) != 0) */
@@ -307,7 +327,20 @@ OperationStatus RunImportImages (const char * const import_path_s, const FieldTr
 																																						{
 																																							++ num_successes;
 																																						}
+																																					else
+																																						{
+																																							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "SavePlot () failed for \"%s\"", full_image_filename_s);
+																																						}
 																																				}
+																																			else
+																																				{
+																																					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "AddImageObjectToImageSet () failed for \"%s\"", image_url_s);
+																																				}
+
+																																		}
+																																	else
+																																		{
+																																			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "AllocateImageObject () failed for \"%s\"", image_url_s);
 
 																																		}
 
@@ -337,7 +370,10 @@ OperationStatus RunImportImages (const char * const import_path_s, const FieldTr
 																														}
 
 																												}		/* if (CopyImageFile (full_image_filename_s, current_study_id_s, &image_url_s, &thumbnail_url_s, data_p)) */
-
+																											else
+																												{
+																													PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "CopyImageFile () failed for \"%s\"", full_image_filename_s);
+																												}
 
 																										}		/* if (GetStudyIndex (plot_s, &study_index)) */
 																									else
@@ -346,30 +382,54 @@ OperationStatus RunImportImages (const char * const import_path_s, const FieldTr
 																										}
 
 
-																								}
+																								}		/* if (GetWavelengthFromString (parts_node_p -> sln_string_s, &wavelength)) */
 																							else
 																								{
+																									PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetWavelengthFromString () found illegal index %lu from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
 
 																								}
 
+																						}		/* if (temp >= 0) */
+																					else
+																						{
+																							PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetImageIndex () found illegal index %lu from \"%s\"", temp, local_image_filename_s);
 																						}
 
 
+																				}		/* if (GetImageIndex (parts_node_p -> sln_string_s, &temp)) */
+																			else
+																				{
+																					PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetImageIndex () failed for \"%s\" from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
 																				}
 
 
-
 																		}		/* if (SetTimeFromDDMMYYString (&image_date, date_s)) */
+																	else
+																		{
+																			PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "SetTimeFromDDMMYYString () failed for \"%s\" from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
+																		}
 
 																}		/* if (current_study_p) */
 
-															FreeCopiedString (code_s);
+
 														}		/* if (code_s) */
+													else
+														{
+															PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "No code found for \"%s\"", local_image_filename_s);
+														}
 
  												}		/* if (parts_p -> ll_size == PA_NUM_PARTS) */
+											else
+												{
+													PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "parts_p found %lu parts for \"%s\"", parts_p -> ll_size, local_image_filename_s);
+												}
 
 											FreeLinkedList (parts_p);
 										}		/* if (parts_p) */
+									else
+										{
+											PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "ParseStringToStringLinkedList () failed for \"%s\"", local_image_filename_s);
+										}
 
 									node_p = (StringListNode *) (node_p -> sln_node.ln_next_p);
 								}		/* while (node_p) */

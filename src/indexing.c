@@ -136,6 +136,9 @@ static NamedParameterType S_BRAPI_PROGRAM_ID = { "SS BrAPI Program Id", PT_STRIN
 static NamedParameterType S_BRAPI_GENE_BANK = { "SS BrAPI Gene Bank", PT_STRING };
 
 
+static NamedParameterType S_CHECK_WEB_LINKS = { "SS Check links", PT_BOOLEAN };
+
+
 
 static const char *GetFieldTrialIndexingServiceName (const Service *service_p);
 
@@ -1416,7 +1419,7 @@ static ServiceJobSet *RunFieldTrialIndexingService (Service *service_p, Paramete
 						{
 							if (!IsStringEmpty (id_s))
 								{
-									OperationStatus s = RunImportImages (id_s, data_p);
+									OperationStatus s = RunImportImages (id_s, job_p, data_p);
 
 									MergeServiceJobStatus (job_p, s);
 
@@ -1611,6 +1614,7 @@ static bool GetIndexingParameterTypeForNamedParameter (const Service * UNUSED_PA
 			S_BRAPI_TOKEN,
 			S_BRAPI_PROGRAM_ID,
 			S_BRAPI_GENE_BANK,
+			S_CHECK_WEB_LINKS,
 			NULL
 		};
 

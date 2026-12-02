@@ -37,7 +37,7 @@ static const char * const S_WAVELENGTHS_SS [WA_NUM_TYPES] =
 
 ImageSet *AllocateImageSet (struct tm *src_date_p, const uint32 index, const Wavelength wavelength)
 {
-	LinkedList *image_objects_p = AllocateLinkedList (FreeImageSetNode);
+	LinkedList *image_objects_p = AllocateLinkedList (FreeImageObjectNode);
 
 	if (image_objects_p)
 		{
