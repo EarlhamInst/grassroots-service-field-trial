@@ -7,6 +7,8 @@
 
 
 #include <dirent.h>
+#include <limits.h>
+#include <stdio.h>
 
 #include "libexif/exif-data.h"
 
@@ -81,11 +83,15 @@ static bool CopyImageFile (const char *full_image_filename_s, const char *curren
 
 static char *GetAssetUrl (const char * const asset_filename_s, const FieldTrialServiceData * const data_p);
 
-static char *CreateThumbnailForImage (const char * const image_filename_s, const char * const image_dir_s, const char * const local_image_filename_s, const FieldTrialServiceData * const data_p);
+static char *CreateThumbnailForImage (const unsigned char * const image_data_p, const size_t image_size, const char * const image_dir_s, const char * const local_image_filename_s, const FieldTrialServiceData * const data_p);
 
-static bool CreateThumbnail (const char * const image_filename_s, const char * const thumbnail_filename_s, const int max_width, const int max_height);
+static bool CreateThumbnail (const unsigned char * const image_data_p, const size_t image_size, const char * const image_filename_s, const char * const thumbnail_filename_s, const int max_width, const int max_height);
 
-static int GetExifOrientation (const char * const image_filename_s);
+static int GetExifOrientation (const unsigned char * const image_data_p, const size_t image_size);
+
+static unsigned char *ReadFileIntoMemory (const char * const filename_s, size_t *size_p);
+
+static bool WriteMemoryToFile (const unsigned char * const data_p, const size_t size, const char * const filename_s);
 
 static unsigned char *ShrinkImage (const unsigned char * const src_p, const int src_width, const int src_height, const int num_channels, const int dest_width, const int dest_height);
 
@@ -784,26 +790,42 @@ static bool CopyImageFile (const char *full_image_filename_s, const char *curren
 
 													if (dest_filename_s)
 														{
-															if (CopyToNewFile (full_image_filename_s, dest_filename_s, NULL))
+															/*
+															 * Read the image once and use the same buffer to both copy it
+															 * and make its thumbnail rather than reading the file again.
+															 */
+															size_t image_size = 0;
+															unsigned char *image_data_p = ReadFileIntoMemory (full_image_filename_s, &image_size);
+
+															if (image_data_p)
 																{
-																	char *image_url_s = GetAssetUrl (dest_filename_s, data_p);
-
-																	if (image_url_s)
+																	if (WriteMemoryToFile (image_data_p, image_size, dest_filename_s))
 																		{
-																			*image_url_ss = image_url_s;
-																			success_flag = true;
+																			char *image_url_s = GetAssetUrl (dest_filename_s, data_p);
 
-																			/*
-																			 * A missing thumbnail isn't fatal as the image itself is still
-																			 * available.
-																			 */
-																			*thumbnail_url_ss = CreateThumbnailForImage (dest_filename_s, dest_dir_s, local_image_filename_s, data_p);
-																		}		/* if (image_url_s) */
+																			if (image_url_s)
+																				{
+																					*image_url_ss = image_url_s;
+																					success_flag = true;
 
-																}		/* if (CopyToNewFile (full_image_filename_s, dest_filename_s)) */
+																					/*
+																					 * A missing thumbnail isn't fatal as the image itself is still
+																					 * available.
+																					 */
+																					*thumbnail_url_ss = CreateThumbnailForImage (image_data_p, image_size, dest_dir_s, local_image_filename_s, data_p);
+																				}		/* if (image_url_s) */
+
+																		}		/* if (WriteMemoryToFile (image_data_p, image_size, dest_filename_s)) */
+																	else
+																		{
+																			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "WriteMemoryToFile () failed for \"%s\" to \"%s\"", full_image_filename_s, dest_filename_s);
+																		}
+
+																	FreeMemory (image_data_p);
+																}		/* if (image_data_p) */
 															else
 																{
-																	PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "CopyToNewFile () failed for \"%s\" and \"%s\"", full_image_filename_s, dest_filename_s);
+																	PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "ReadFileIntoMemory () failed for \"%s\"", full_image_filename_s);
 																}
 
 															FreeCopiedString (dest_filename_s);
@@ -895,7 +917,8 @@ static char *GetAssetUrl (const char * const asset_filename_s, const FieldTrialS
 /**
  * Create a thumbnail for an image that has been copied into a plot's directory.
  *
- * @param image_filename_s The full path to the copied image.
+ * @param image_data_p The contents of the image file.
+ * @param image_size The size in bytes of image_data_p.
  * @param image_dir_s The directory containing the copied image. The thumbnail will be
  * stored in its thumbnails subdirectory.
  * @param local_image_filename_s The filename, without any path, of the image. The thumbnail
@@ -904,7 +927,7 @@ static char *GetAssetUrl (const char * const asset_filename_s, const FieldTrialS
  * @return The url of the thumbnail which the caller must free with FreeCopiedString ()
  * or <code>NULL</code> upon error.
  */
-static char *CreateThumbnailForImage (const char * const image_filename_s, const char * const image_dir_s, const char * const local_image_filename_s, const FieldTrialServiceData * const data_p)
+static char *CreateThumbnailForImage (const unsigned char * const image_data_p, const size_t image_size, const char * const image_dir_s, const char * const local_image_filename_s, const FieldTrialServiceData * const data_p)
 {
 	char *thumbnail_url_s = NULL;
 	char *thumbnails_dir_s = MakeFilename (image_dir_s, S_THUMBNAILS_DIR_S);
@@ -932,7 +955,7 @@ static char *CreateThumbnailForImage (const char * const image_filename_s, const
 
 					if (thumbnail_filename_s)
 						{
-							if (CreateThumbnail (image_filename_s, thumbnail_filename_s, data_p -> dftsd_max_thumbnail_width , data_p -> dftsd_max_thumbnail_height))
+							if (CreateThumbnail (image_data_p, image_size, local_image_filename_s, thumbnail_filename_s, data_p -> dftsd_max_thumbnail_width , data_p -> dftsd_max_thumbnail_height))
 								{
 									thumbnail_url_s = GetAssetUrl (thumbnail_filename_s, data_p);
 								}
@@ -967,29 +990,36 @@ static char *CreateThumbnailForImage (const char * const image_filename_s, const
  * keeping the original aspect ratio. Any EXIF orientation will be applied so that the
  * thumbnail is the right way up.
  *
- * @param image_filename_s The image to create the thumbnail for.
+ * @param image_data_p The contents of the image file to create the thumbnail for.
+ * @param image_size The size in bytes of image_data_p.
+ * @param image_filename_s The name of the image, used only for error messages.
  * @param thumbnail_filename_s The filename to save the thumbnail to. If it has a jpg or jpeg
  * extension, it will be saved as a jpeg, otherwise it will be saved as a png.
  * @param max_width The maximum width of the thumbnail.
  * @param max_height The maximum height of the thumbnail.
  * @return <code>true</code> if the thumbnail was created successfully, <code>false</code> otherwise.
  */
-static bool CreateThumbnail (const char * const image_filename_s, const char * const thumbnail_filename_s, const int max_width, const int max_height)
+static bool CreateThumbnail (const unsigned char * const image_data_p, const size_t image_size, const char * const image_filename_s, const char * const thumbnail_filename_s, const int max_width, const int max_height)
 {
 	bool success_flag = false;
 	int width;
 	int height;
 	int num_file_channels;
 
-	if (stbi_info (image_filename_s, &width, &height, &num_file_channels))
+	/* stb takes the buffer length as an int */
+	if (image_size > INT_MAX)
+		{
+			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "\"%s\" is too large to make a thumbnail from at " SIZET_FMT " bytes", image_filename_s, image_size);
+		}
+	else if (stbi_info_from_memory (image_data_p, (int) image_size, &width, &height, &num_file_channels))
 		{
 			/* Keep any alpha channel and convert greyscale to RGB */
 			const int num_channels = ((num_file_channels == 2) || (num_file_channels == 4)) ? 4 : 3;
-			unsigned char *image_p = stbi_load (image_filename_s, &width, &height, &num_file_channels, num_channels);
+			unsigned char *image_p = stbi_load_from_memory (image_data_p, (int) image_size, &width, &height, &num_file_channels, num_channels);
 
 			if (image_p)
 				{
-					const int orientation = GetExifOrientation (image_filename_s);
+					const int orientation = GetExifOrientation (image_data_p, image_size);
 
 					/* Orientations 5 - 8 swap the width and height */
 					const bool swap_flag = (orientation >= 5);
@@ -1079,13 +1109,13 @@ static bool CreateThumbnail (const char * const image_filename_s, const char * c
 				}		/* if (image_p) */
 			else
 				{
-					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "stbi_load () failed for \"%s\": %s", image_filename_s, stbi_failure_reason ());
+					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "stbi_load_from_memory () failed for \"%s\": %s", image_filename_s, stbi_failure_reason ());
 				}
 
-		}		/* if (stbi_info (image_filename_s, &width, &height, &num_file_channels)) */
+		}		/* if (stbi_info_from_memory (image_data_p, (int) image_size, &width, &height, &num_file_channels)) */
 	else
 		{
-			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "stbi_info () failed for \"%s\": %s", image_filename_s, stbi_failure_reason ());
+			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "stbi_info_from_memory () failed for \"%s\": %s", image_filename_s, stbi_failure_reason ());
 		}
 
 	return success_flag;
@@ -1095,14 +1125,21 @@ static bool CreateThumbnail (const char * const image_filename_s, const char * c
 /**
  * Get the EXIF orientation of an image.
  *
- * @param image_filename_s The image to check.
+ * @param image_data_p The contents of the image file to check.
+ * @param image_size The size in bytes of image_data_p.
  * @return The orientation from 1 to 8 as defined by the EXIF specification. If the image
  * has no valid orientation, 1 will be returned meaning that no transformation is needed.
  */
-static int GetExifOrientation (const char * const image_filename_s)
+static int GetExifOrientation (const unsigned char * const image_data_p, const size_t image_size)
 {
 	int orientation = 1;
-	ExifData *exif_p = exif_data_new_from_file (image_filename_s);
+	ExifData *exif_p = NULL;
+
+	/* libexif takes the buffer length as an unsigned int */
+	if (image_size <= UINT_MAX)
+		{
+			exif_p = exif_data_new_from_data (image_data_p, (unsigned int) image_size);
+		}
 
 	if (exif_p)
 		{
@@ -1132,7 +1169,7 @@ static int GetExifOrientation (const char * const image_filename_s)
  * @param src_p The source pixels.
  * @param src_width The width of the source image.
  * @param src_height The height of the source image.
- * @param num_channels The number of bytes per pixel in both images.
+ * @param num_channels The number of bytes per pixel in both images. This must be from 1 to 4.
  * @param dest_width The width of the shrunk image. This must not be greater than src_width.
  * @param dest_height The height of the shrunk image. This must not be greater than src_height.
  * @return The shrunk image which the caller must free with FreeMemory () or <code>NULL</code> upon error.
@@ -1143,6 +1180,7 @@ static unsigned char *ShrinkImage (const unsigned char * const src_p, const int 
 
 	if (dest_p)
 		{
+			const size_t src_row_size = (size_t) src_width * (size_t) num_channels;
 			unsigned char *dest_pixel_p = dest_p;
 			int y;
 
@@ -1162,7 +1200,10 @@ static unsigned char *ShrinkImage (const unsigned char * const src_p, const int 
 							const int x0 = (int) (((int64) x * src_width) / dest_width);
 							int x1 = (int) (((int64) (x + 1) * src_width) / dest_width);
 							uint32 count;
-							int c;
+							uint32 half_count;
+							size_t block_row_size;
+							const unsigned char *src_row_p;
+							int i;
 
 							if (x1 <= x0)
 								{
@@ -1170,25 +1211,89 @@ static unsigned char *ShrinkImage (const unsigned char * const src_p, const int 
 								}
 
 							count = (uint32) ((x1 - x0) * (y1 - y0));
+							half_count = count / 2;
+							block_row_size = (size_t) (x1 - x0) * (size_t) num_channels;
+							src_row_p = src_p + ((size_t) y0 * src_row_size) + ((size_t) x0 * (size_t) num_channels);
 
-							for (c = 0; c < num_channels; ++ c)
+							/*
+							 * Total all of the channels in a single pass over the block. The common
+							 * RGB and RGBA cases have their own loops as these are much faster than
+							 * the general one, especially in unoptimised builds.
+							 */
+							if (num_channels == 3)
 								{
-									uint32 total = 0;
-									int i;
+									uint32 r = 0, g = 0, b = 0;
 
-									for (i = y0; i < y1; ++ i)
+									for (i = y0; i < y1; ++ i, src_row_p += src_row_size)
 										{
-											const unsigned char *src_pixel_p = src_p + (((size_t) i * src_width) + x0) * num_channels + c;
-											int j;
+											const unsigned char *src_pixel_p = src_row_p;
+											const unsigned char * const end_p = src_row_p + block_row_size;
 
-											for (j = x0; j < x1; ++ j, src_pixel_p += num_channels)
+											while (src_pixel_p < end_p)
 												{
-													total += *src_pixel_p;
+													r += src_pixel_p [0];
+													g += src_pixel_p [1];
+													b += src_pixel_p [2];
+													src_pixel_p += 3;
 												}
 										}
 
-									*dest_pixel_p = (unsigned char) ((total + (count / 2)) / count);
-									++ dest_pixel_p;
+									dest_pixel_p [0] = (unsigned char) ((r + half_count) / count);
+									dest_pixel_p [1] = (unsigned char) ((g + half_count) / count);
+									dest_pixel_p [2] = (unsigned char) ((b + half_count) / count);
+									dest_pixel_p += 3;
+								}
+							else if (num_channels == 4)
+								{
+									uint32 r = 0, g = 0, b = 0, a = 0;
+
+									for (i = y0; i < y1; ++ i, src_row_p += src_row_size)
+										{
+											const unsigned char *src_pixel_p = src_row_p;
+											const unsigned char * const end_p = src_row_p + block_row_size;
+
+											while (src_pixel_p < end_p)
+												{
+													r += src_pixel_p [0];
+													g += src_pixel_p [1];
+													b += src_pixel_p [2];
+													a += src_pixel_p [3];
+													src_pixel_p += 4;
+												}
+										}
+
+									dest_pixel_p [0] = (unsigned char) ((r + half_count) / count);
+									dest_pixel_p [1] = (unsigned char) ((g + half_count) / count);
+									dest_pixel_p [2] = (unsigned char) ((b + half_count) / count);
+									dest_pixel_p [3] = (unsigned char) ((a + half_count) / count);
+									dest_pixel_p += 4;
+								}
+							else
+								{
+									uint32 totals [4] = { 0, 0, 0, 0 };
+									int c;
+
+									for (i = y0; i < y1; ++ i, src_row_p += src_row_size)
+										{
+											const unsigned char *src_pixel_p = src_row_p;
+											const unsigned char * const end_p = src_row_p + block_row_size;
+
+											while (src_pixel_p < end_p)
+												{
+													for (c = 0; c < num_channels; ++ c)
+														{
+															totals [c] += src_pixel_p [c];
+														}
+
+													src_pixel_p += num_channels;
+												}
+										}
+
+									for (c = 0; c < num_channels; ++ c)
+										{
+											*dest_pixel_p = (unsigned char) ((totals [c] + half_count) / count);
+											++ dest_pixel_p;
+										}
 								}
 						}
 				}
@@ -1288,6 +1393,114 @@ static unsigned char *OrientImage (const unsigned char * const src_p, const int 
 		}
 
 	return dest_p;
+}
+
+
+/**
+ * Read the whole of a file into memory.
+ *
+ * @param filename_s The file to read.
+ * @param size_p Where the size in bytes of the file will be stored upon success.
+ * @return The contents of the file which the caller must free with FreeMemory ()
+ * or <code>NULL</code> upon error.
+ */
+static unsigned char *ReadFileIntoMemory (const char * const filename_s, size_t *size_p)
+{
+	unsigned char *data_p = NULL;
+	FILE *in_f = fopen (filename_s, "rb");
+
+	if (in_f)
+		{
+			if (fseek (in_f, 0, SEEK_END) == 0)
+				{
+					const long size = ftell (in_f);
+
+					if ((size > 0) && (fseek (in_f, 0, SEEK_SET) == 0))
+						{
+							data_p = (unsigned char *) AllocMemory ((size_t) size);
+
+							if (data_p)
+								{
+									if (fread (data_p, 1, (size_t) size, in_f) == (size_t) size)
+										{
+											*size_p = (size_t) size;
+										}
+									else
+										{
+											PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to read %ld bytes from \"%s\"", size, filename_s);
+											FreeMemory (data_p);
+											data_p = NULL;
+										}
+								}
+							else
+								{
+									PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to allocate %ld bytes for \"%s\"", size, filename_s);
+								}
+						}
+					else
+						{
+							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to get the size of \"%s\"", filename_s);
+						}
+				}
+			else
+				{
+					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to seek to the end of \"%s\"", filename_s);
+				}
+
+			fclose (in_f);
+		}
+	else
+		{
+			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to open \"%s\" for reading", filename_s);
+		}
+
+	return data_p;
+}
+
+
+/**
+ * Write a block of memory to a file, replacing any existing file. If the write fails,
+ * the partially-written file is removed.
+ *
+ * @param data_p The data to write.
+ * @param size The size in bytes of data_p.
+ * @param filename_s The file to write to.
+ * @return <code>true</code> if the data was written successfully, <code>false</code> otherwise.
+ */
+static bool WriteMemoryToFile (const unsigned char * const data_p, const size_t size, const char * const filename_s)
+{
+	bool success_flag = false;
+	FILE *out_f = fopen (filename_s, "wb");
+
+	if (out_f)
+		{
+			if (fwrite (data_p, 1, size, out_f) == size)
+				{
+					success_flag = true;
+				}
+			else
+				{
+					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to write " SIZET_FMT " bytes to \"%s\"", size, filename_s);
+				}
+
+			/* fclose () flushes the data so this can fail too */
+			if (fclose (out_f) != 0)
+				{
+					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to close \"%s\"", filename_s);
+					success_flag = false;
+				}
+
+			if (!success_flag)
+				{
+					remove (filename_s);
+				}
+		}
+	else
+		{
+			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to open \"%s\" for writing", filename_s);
+		}
+
+	return success_flag;
 }
 
 
