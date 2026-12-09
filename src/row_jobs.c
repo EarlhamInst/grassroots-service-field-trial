@@ -1126,7 +1126,10 @@ Observation *GetMatchingObservation (const StandardRow *row_p, const MeasuredVar
 }
 
 
-Row *GetRowByStudyIndex (const int32 by_study_index, Study *study_p, const ViewFormat format, const FieldTrialServiceData *data_p)
+
+
+
+Row *GetRowByStudyIndex (const int32 by_study_index, Study *study_p, const ViewFormat format, MongoTool *mongo_p, const FieldTrialServiceData *data_p)
 {
 	Row *row_p = NULL;
 	char *index_key_s = ConcatenateVarargsStrings (PL_ROWS_S, ".", RO_STUDY_INDEX_S, NULL);
@@ -1141,7 +1144,18 @@ Row *GetRowByStudyIndex (const int32 by_study_index, Study *study_p, const ViewF
 
 					if (query_p)
 						{
-							MongoTool *mongo_p = GetConfiguredMongoTool (data_p, NULL);
+							bool alloc_mongo_flag = false;
+
+							if (!mongo_p)
+								{
+									mongo_p = GetConfiguredMongoTool (data_p, NULL);
+
+									if (mongo_p)
+										{
+											alloc_mongo_flag = true;
+										}
+
+								}
 
 							if (mongo_p)
 								{
@@ -1216,7 +1230,10 @@ Row *GetRowByStudyIndex (const int32 by_study_index, Study *study_p, const ViewF
 										}		/* if (SetMongoToolCollection (data_p -> dftsd_mongo_p, data_p -> dftsd_collection_ss [DFTD_ROW]) */
 
 
-									FreeMongoTool (mongo_p);
+									if (alloc_mongo_flag)
+										{
+											FreeMongoTool (mongo_p);
+										}
 								}		/* if (mongo_p) */
 							else
 								{

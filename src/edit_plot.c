@@ -477,7 +477,7 @@ static bool RunForEditPlotParams (FieldTrialServiceData *data_p, ParameterSet *p
 
 							if ((obs_status == OS_SUCCEEDED) || (obs_status == OS_PARTIALLY_SUCCEEDED) || (obs_status == OS_IDLE) || new_material_flag)
 								{
-									if (SavePlot (active_row_p -> ro_plot_p, data_p))
+									if (SavePlot (active_row_p -> ro_plot_p, NULL, data_p))
 										{
 											status = OS_SUCCEEDED;
 

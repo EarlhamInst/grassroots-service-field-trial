@@ -905,7 +905,7 @@ static OperationStatus ImportBrAPIStudy (BrAPIImporter *importer_p, const json_t
 
 															if (plot_p)
 																{
-																	if (SavePlot (plot_p, importer_p -> bi_data_p))
+																	if (SavePlot (plot_p, NULL, importer_p -> bi_data_p))
 																		{
 																			++ (importer_p -> bi_num_plots_imported);
 																		}

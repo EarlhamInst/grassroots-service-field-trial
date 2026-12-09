@@ -1483,7 +1483,7 @@ static OperationStatus AddPlotFromJSON (ServiceJob *job_p, json_t *table_row_jso
 					 */
 					if (success_flag)
 						{
-							if (SavePlot (plot_p, data_p))
+							if (SavePlot (plot_p, NULL, data_p))
 								{
 									if (add_status != OS_PARTIALLY_SUCCEEDED)
 										{
@@ -2604,11 +2604,11 @@ OperationStatus GenerateAndAddSkeletonPlotsToStudy (Study *study_p, const uint32
 												{
 													if (AddPlotToStudy (study_p, plot_p))
 														{
-															if (SavePlot (plot_p, data_p))
+															if (SavePlot (plot_p, NULL, data_p))
 																{
 																	success_flag = true;
 																	++ num_plots_created;
-																}		/* if (SavePlot (plot_p, data_p)) */
+																}		/* if (SavePlot (plot_p, NULL, data_p)) */
 															else
 																{
 																	PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "SavePlot () failed for [" UINT32_FMT ", " UINT32_FMT " in study \"%s\"", row, col, study_p -> st_name_s);

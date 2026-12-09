@@ -294,7 +294,7 @@ void FreePlotNode (ListItem *node_p)
 }
 
 
-bool SavePlot (Plot *plot_p, const FieldTrialServiceData *data_p)
+bool SavePlot (Plot *plot_p, MongoTool *mongo_p, const FieldTrialServiceData *data_p)
 {
 	bson_t *selector_p = NULL;
 	bool success_flag = PrepareSaveData (& (plot_p -> pl_id_p), &selector_p);
@@ -305,17 +305,32 @@ bool SavePlot (Plot *plot_p, const FieldTrialServiceData *data_p)
 
 			if (plot_json_p)
 				{
-					MongoTool *mongo_p = GetConfiguredMongoTool (data_p, NULL);
+					/* Only open a connection if the caller hasn't supplied one */
+					bool alloc_mongo_flag = false;
+
+					if (!mongo_p)
+						{
+							mongo_p = GetConfiguredMongoTool (data_p, NULL);
+
+							if (mongo_p)
+								{
+									alloc_mongo_flag = true;
+								}
+						}
 
 					if (mongo_p)
 						{
 							success_flag = SaveAndBackupMongoDataWithTimestamp (mongo_p, plot_json_p, data_p -> dftsd_collection_ss [DFTD_PLOT],
 							data_p -> dftsd_backup_collection_ss [DFTD_PLOT], DFT_BACKUPS_ID_KEY_S, selector_p, MONGO_TIMESTAMP_S);
 
-							FreeMongoTool (mongo_p);
+							if (alloc_mongo_flag)
+								{
+									FreeMongoTool (mongo_p);
+								}
 						}		/* if (mongo_p) */
 					else
 						{
+							success_flag = false;
 							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "GetConfiguredMongoTool () failed");
 						}
 
