@@ -244,6 +244,52 @@ Service *GetFieldTrialIndexingService (GrassrootsServer *grassroots_p)
 	return NULL;
 }
 
+
+OperationStatus RemoveCachedStudies (LinkedList *entries_p, FieldTrialServiceData *data_p)
+{
+	OperationStatus status = OS_IDLE;
+	StringListNode *node_p = (StringListNode *) (entries_p -> ll_head_p);
+	size_t num_removed = 0;
+
+	while (node_p)
+		{
+			char *filename_s = GetFullCacheFilename (node_p -> sln_string_s, data_p);
+
+			if (filename_s)
+				{
+					if (RemoveFile (filename_s))
+						{
+							++ num_removed;
+						}
+					else
+						{
+							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to remove file \"%s\"", node_p -> sln_string_s);
+						}
+
+					if (filename_s != node_p -> sln_string_s)
+						{
+							FreeCopiedString (filename_s);
+						}
+				}
+
+
+			node_p = (StringListNode *) (node_p -> sln_node.ln_next_p);
+		}
+
+	if (num_removed == entries_p -> ll_size)
+		{
+			status = OS_SUCCEEDED;
+		}
+	else if (num_removed > 0)
+		{
+			status = OS_PARTIALLY_SUCCEEDED;
+		}
+
+	return status;
+}
+
+
+
 /*
  * Static definitions
  */
@@ -484,42 +530,7 @@ static bool RunCaching (ParameterSet *param_set_p, ServiceJob *job_p, FieldTrial
 
 									if (entries_p)
 										{
-											StringListNode *node_p = (StringListNode *) (entries_p -> ll_head_p);
-											size_t num_removed = 0;
-
-											while (node_p)
-												{
-													char *filename_s = GetFullCacheFilename (node_p -> sln_string_s, data_p);
-
-													if (filename_s)
-														{
-															if (RemoveFile (filename_s))
-																{
-																	++ num_removed;
-																}
-															else
-																{
-																	PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to remove file \"%s\"", node_p -> sln_string_s);
-																}
-
-															if (filename_s != node_p -> sln_string_s)
-																{
-																	FreeCopiedString (filename_s);
-																}
-														}
-
-
-													node_p = (StringListNode *) (node_p -> sln_node.ln_next_p);
-												}
-
-											if (num_removed == entries_p -> ll_size)
-												{
-													status = OS_SUCCEEDED;
-												}
-											else if (num_removed > 0)
-												{
-													status = OS_PARTIALLY_SUCCEEDED;
-												}
+											status = RemoveCachedStudies (entries_p, data_p);
 
 
 											FreeLinkedList (entries_p);
@@ -539,6 +550,10 @@ static bool RunCaching (ParameterSet *param_set_p, ServiceJob *job_p, FieldTrial
 
 	return done_flag;
 }
+
+
+
+
 
 
 static void GetCacheList (ServiceJob *job_p, const bool full_path_flag, const FieldTrialServiceData *data_p)

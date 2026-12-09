@@ -53,6 +53,8 @@
 #include "time_util.h"
 #include "plot_jobs.h"
 
+#include "indexing.h"
+
 
 /*
  *
@@ -174,309 +176,329 @@ OperationStatus RunImportImages (const char * const import_path_s, ServiceJob *j
 					if (LinkedListSort (files_p, SortByName))
 						{
 							MongoTool *mongo_p = GetConfiguredMongoTool (data_p, NULL);
-							LinkedList *cached_plots_p = AllocateLinkedList (FreePlotCacheNode);
-
-							if (mongo_p && cached_plots_p)
-								{
-									/*
-									 * Now we need to split the filename into its
-									 * separate parts. The format of the names is
-									 *
-									 * <study code>_<date as ddmmyy>_Fl<flight number>_<wavelength captured e.g. RGB>_Plot<plot number>.<filename extension>
-									 */
-									const char *delimiter_s = "_";
-									StringListNode *node_p = (StringListNode *) (files_p -> ll_head_p);
-									char *current_code_s = NULL;
-									Study *current_study_p = NULL;
-									char current_study_id_s [MONGO_OID_STRING_BUFFER_SIZE] = {};
-									uint32 num_successes = 0;
-
-									enum parts
-										{
-											PA_CODE,
-											PA_DATE,
-											PA_FLIGHT_NUMBER,
-											PA_WAVELENGTH,
-											PA_PLOT,
-											PA_OPTIONAL_ROTATED,
-											PA_NUM_PARTS
-										};
-
-									while (node_p)
-										{
-											const char * const full_image_filename_s = node_p -> sln_string_s;
-											const char *local_image_filename_s = GetReadOnlyFilenameOnly (full_image_filename_s);
-											LinkedList *parts_p = NULL;
-
-											if (!local_image_filename_s)
-												{
-													local_image_filename_s = full_image_filename_s;
-												}
-
-											parts_p = ParseStringToStringLinkedList (local_image_filename_s, delimiter_s, false);
-
-											if (parts_p)
-												{
-													if (parts_p -> ll_size >= PA_PLOT)
-														{
-															StringListNode *parts_node_p = (StringListNode *) (parts_p -> ll_head_p);
-															const char *code_s = parts_node_p -> sln_string_s;
-
-															if (code_s)
-																{
-																	/*
-																	 * The first node contains the code, so let's check if it's changed
-																	 */
-																	if ((current_code_s == NULL) || (strcmp (code_s, current_code_s) != 0))
-																		{
-
-																			if (current_study_p)
-																				{
-																					/* Save all of the previous Study's Plots before we free it */
-																					num_successes += SaveAndClearCachedPlots (cached_plots_p, mongo_p, data_p);
-
-																					FreeStudy (current_study_p);
-																					current_study_p = NULL;
-
-																				}
-
-																			/*
-																			 * Remember the code even if the Study can't be found so that
-																			 * we don't repeat the failing lookup for each of its images.
-																			 * It must be a copy as code_s is freed along with parts_p.
-																			 */
-																			if (current_code_s)
-																				{
-																					FreeCopiedString (current_code_s);
-																				}
-
-																			current_code_s = EasyCopyToNewString (code_s);
-
-																			if (!current_code_s)
-																				{
-																					PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "Failed to copy study code \"%s\"", code_s);
-																				}
-
-																			current_study_p = GetStudyByCode (code_s, data_p);
-
-																			if (current_study_p)
-																				{
-																					PopulateBSONOidIntoString (current_study_p -> st_id_p, current_study_id_s);
-																				}
-																			else
-																				{
-																					char *error_s = ConcatenateVarargsStrings ("Failed to find study with code ", code_s, NULL);
-
-																					if (error_s)
-																						{
-																							AddGeneralErrorMessageToServiceJob (job_p, error_s);
-																							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, error_s);
-																							FreeCopiedString (error_s);
-																						}
-																					else
-																						{
-																							AddGeneralErrorMessageToServiceJob (job_p, "Failed to find study for given code");
-																							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to find study with code \"%s\"", code_s);
-																						}
-																				}
-
-																		}		/* if (strcmp (parts_node_p -> sln_string_s, current_code_s) != 0) */
-
-																	/* Now find the matching plot and add the image to its list */
-																	if (current_study_p)
-																		{
-																			/* Let's get the plot */
-																			uint32 study_index = 0;
-																			struct tm image_date = { 0 };
-
-																			/* date */
-																			parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
-
-																			if (SetTimeFromDDMMYYString (&image_date, parts_node_p -> sln_string_s))
-																				{
-																					parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
-																					int temp = -1;
-
-																					/* flight */
-																					if (GetImageIndex (parts_node_p -> sln_string_s, &temp))
-																						{
-																							if (temp >= 0)
-																								{
-																									uint32 image_index = (uint32) temp;
-																									Wavelength wavelength;
-
-																									/* Get the wavelength */
-																									parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
-																									if (GetWavelengthFromString (parts_node_p -> sln_string_s, &wavelength))
-																										{
-
-																											/* plot index */
-																											parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
-																											if (GetStudyIndex (parts_node_p -> sln_string_s, &study_index))
-																												{
-																													char *image_url_s = NULL;
-																													char *thumbnail_url_s = NULL;
-																													char *default_image_name_s = "original";
-																													char *image_name_s = default_image_name_s;
-
-																													/* optional suffix */
-																													parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
-
-																													if (parts_node_p)
-																														{
-																															if (!GetImageName (parts_node_p -> sln_string_s, &image_name_s))
-																																{
-																																	/* error getting name */
-																																}
-																														}
-
-
-																													if (CopyImageFile (full_image_filename_s, current_study_id_s, study_index, image_name_s, &image_url_s, &thumbnail_url_s, data_p))
-																														{
-															PlotCacheNode *cache_node_p = GetCachedPlotForStudyIndex (cached_plots_p, study_index, current_study_p, mongo_p, data_p);
-
-															if (cache_node_p)
-																{
-																	/* The Plot is saved later by SaveAndClearCachedPlots () */
-																	if (AddImageToPlot (cache_node_p -> pcn_plot_p, &image_date, image_index, wavelength, image_name_s, image_url_s, thumbnail_url_s))
-																		{
-																			++ (cache_node_p -> pcn_num_new_images);
-																		}
-																	else
-																		{
-																			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "AddImageToPlot () failed for \"%s\"", full_image_filename_s);
-																		}
-																}
-															else
-																{
-																	PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to get plot for study index " UINT32_FMT " from study \"%s\"", study_index, current_study_p -> st_name_s);
-																}
-
-
-																															FreeCopiedString (image_url_s);
-
-																															if (thumbnail_url_s)
-																																{
-																																	FreeCopiedString (thumbnail_url_s);
-																																}
-
-																														}		/* if (CopyImageFile (full_image_filename_s, current_study_id_s, &image_url_s, &thumbnail_url_s, data_p)) */
-																													else
-																														{
-																															PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "CopyImageFile () failed for \"%s\"", full_image_filename_s);
-																														}
-
-																													if ((image_name_s != NULL) && (image_name_s != default_image_name_s))
-																														{
-																															FreeCopiedString (image_name_s);
-																														}
-
-																												}		/* if (GetStudyIndex (plot_s, &study_index)) */
-																											else
-																												{
-																													PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to get study_index from \"%s\"", parts_node_p -> sln_string_s);
-																												}
-
-
-																										}		/* if (GetWavelengthFromString (parts_node_p -> sln_string_s, &wavelength)) */
-																									else
-																										{
-																											PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetWavelengthFromString () found illegal index %lu from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
-
-																										}
-
-																								}		/* if (temp >= 0) */
-																							else
-																								{
-																									PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetImageIndex () found illegal index %lu from \"%s\"", temp, local_image_filename_s);
-																								}
-
-
-																						}		/* if (GetImageIndex (parts_node_p -> sln_string_s, &temp)) */
-																					else
-																						{
-																							PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetImageIndex () failed for \"%s\" from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
-																						}
-
-
-																				}		/* if (SetTimeFromDDMMYYString (&image_date, date_s)) */
-																			else
-																				{
-																					PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "SetTimeFromDDMMYYString () failed for \"%s\" from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
-																				}
-
-																		}		/* if (current_study_p) */
-
-
-																}		/* if (code_s) */
-															else
-																{
-																	PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "No code found for \"%s\"", local_image_filename_s);
-																}
-
-		 												}		/* if (parts_p -> ll_size == PA_NUM_PARTS) */
-													else
-														{
-															PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "parts_p found %lu parts for \"%s\"", parts_p -> ll_size, local_image_filename_s);
-														}
-
-													FreeLinkedList (parts_p);
-												}		/* if (parts_p) */
-											else
-												{
-													PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "ParseStringToStringLinkedList () failed for \"%s\"", local_image_filename_s);
-												}
-
-											node_p = (StringListNode *) (node_p -> sln_node.ln_next_p);
-										}		/* while (node_p) */
-
-
-									if (current_study_p)
-										{
-											/* Save the final Study's Plots */
-											num_successes += SaveAndClearCachedPlots (cached_plots_p, mongo_p, data_p);
-
-											FreeStudy (current_study_p);
-										}
-
-									if (current_code_s)
-										{
-											FreeCopiedString (current_code_s);
-										}
-
-									if (num_successes == files_p -> ll_size)
-										{
-											status = OS_SUCCEEDED;
-										}
-									else if (num_successes > 0)
-										{
-											status = OS_PARTIALLY_SUCCEEDED;
-										}
-
-								}		/* if (mongo_p && cached_plots_p) */
-							else if (!mongo_p)
-								{
-									AddGeneralErrorMessageToServiceJob (job_p, "Failed to connect to the database to import images");
-									PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "GetConfiguredMongoTool () failed for importing images from \"%s\"", import_path_s);
-								}
-							else
-								{
-									AddGeneralErrorMessageToServiceJob (job_p, "Failed to allocate memory to import images");
-									PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "AllocateLinkedList () failed for importing images from \"%s\"", import_path_s);
-								}
-
-							if (cached_plots_p)
-								{
-									FreeLinkedList (cached_plots_p);
-								}
 
 							if (mongo_p)
 								{
+									LinkedList *cached_plots_p = AllocateLinkedList (FreePlotCacheNode);
+
+									if (cached_plots_p)
+										{
+											LinkedList *study_ids_p = AllocateStringLinkedList ();
+
+											if (study_ids_p)
+												{
+
+													/*
+													 * Now we need to split the filename into its
+													 * separate parts. The format of the names is
+													 *
+													 * <study code>_<date as ddmmyy>_Fl<flight number>_<wavelength captured e.g. RGB>_Plot<plot number>.<filename extension>
+													 */
+													const char *delimiter_s = "_";
+													StringListNode *node_p = (StringListNode *) (files_p -> ll_head_p);
+													char *current_code_s = NULL;
+													Study *current_study_p = NULL;
+													char current_study_id_s [MONGO_OID_STRING_BUFFER_SIZE] = {};
+													uint32 num_successes = 0;
+													OperationStatus clear_cached_studies_status = OS_IDLE;
+
+													enum parts
+													{
+														PA_CODE,
+														PA_DATE,
+														PA_FLIGHT_NUMBER,
+														PA_WAVELENGTH,
+														PA_PLOT,
+														PA_OPTIONAL_ROTATED,
+														PA_NUM_PARTS
+													};
+
+													while (node_p)
+														{
+															const char * const full_image_filename_s = node_p -> sln_string_s;
+															const char *local_image_filename_s = GetReadOnlyFilenameOnly (full_image_filename_s);
+															LinkedList *parts_p = NULL;
+
+															if (!local_image_filename_s)
+																{
+																	local_image_filename_s = full_image_filename_s;
+																}
+
+															parts_p = ParseStringToStringLinkedList (local_image_filename_s, delimiter_s, false);
+
+															if (parts_p)
+																{
+																	if (parts_p -> ll_size >= PA_PLOT)
+																		{
+																			StringListNode *parts_node_p = (StringListNode *) (parts_p -> ll_head_p);
+																			const char *code_s = parts_node_p -> sln_string_s;
+
+																			if (code_s)
+																				{
+																					/*
+																					 * The first node contains the code, so let's check if it's changed
+																					 */
+																					if ((current_code_s == NULL) || (strcmp (code_s, current_code_s) != 0))
+																						{
+
+																							if (current_study_p)
+																								{
+																									/* Save all of the previous Study's Plots before we free it */
+																									num_successes += SaveAndClearCachedPlots (cached_plots_p, mongo_p, data_p);
+
+																									FreeStudy (current_study_p);
+																									current_study_p = NULL;
+
+																								}
+
+																							/*
+																							 * Remember the code even if the Study can't be found so that
+																							 * we don't repeat the failing lookup for each of its images.
+																							 * It must be a copy as code_s is freed along with parts_p.
+																							 */
+																							if (current_code_s)
+																								{
+																									FreeCopiedString (current_code_s);
+																								}
+
+																							current_code_s = EasyCopyToNewString (code_s);
+
+																							if (!current_code_s)
+																								{
+																									PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "Failed to copy study code \"%s\"", code_s);
+																								}
+
+																							current_study_p = GetStudyByCode (code_s, data_p);
+
+																							if (current_study_p)
+																								{
+																									PopulateBSONOidIntoString (current_study_p -> st_id_p, current_study_id_s);
+
+																									if (!AddStringToStringLinkedList (study_ids_p, current_study_id_s, MF_DEEP_COPY))
+																										{
+																											PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "Failed to add study id \"%s\" to studies list", current_study_id_s);
+																										}
+
+																								}
+																							else
+																								{
+																									char *error_s = ConcatenateVarargsStrings ("Failed to find study with code ", code_s, NULL);
+
+																									if (error_s)
+																										{
+																											AddGeneralErrorMessageToServiceJob (job_p, error_s);
+																											PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, error_s);
+																											FreeCopiedString (error_s);
+																										}
+																									else
+																										{
+																											AddGeneralErrorMessageToServiceJob (job_p, "Failed to find study for given code");
+																											PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to find study with code \"%s\"", code_s);
+																										}
+																								}
+
+																						}		/* if (strcmp (parts_node_p -> sln_string_s, current_code_s) != 0) */
+
+																					/* Now find the matching plot and add the image to its list */
+																					if (current_study_p)
+																						{
+																							/* Let's get the plot */
+																							uint32 study_index = 0;
+																							struct tm image_date = { 0 };
+
+																							/* date */
+																							parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
+
+																							if (SetTimeFromDDMMYYString (&image_date, parts_node_p -> sln_string_s))
+																								{
+																									parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
+																									int temp = -1;
+
+																									/* flight */
+																									if (GetImageIndex (parts_node_p -> sln_string_s, &temp))
+																										{
+																											if (temp >= 0)
+																												{
+																													uint32 image_index = (uint32) temp;
+																													Wavelength wavelength;
+
+																													/* Get the wavelength */
+																													parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
+																													if (GetWavelengthFromString (parts_node_p -> sln_string_s, &wavelength))
+																														{
+
+																															/* plot index */
+																															parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
+																															if (GetStudyIndex (parts_node_p -> sln_string_s, &study_index))
+																																{
+																																	char *image_url_s = NULL;
+																																	char *thumbnail_url_s = NULL;
+																																	char *default_image_name_s = "original";
+																																	char *image_name_s = default_image_name_s;
+
+																																	/* optional suffix */
+																																	parts_node_p = (StringListNode *) (parts_node_p -> sln_node.ln_next_p);
+
+																																	if (parts_node_p)
+																																		{
+																																			if (!GetImageName (parts_node_p -> sln_string_s, &image_name_s))
+																																				{
+																																					/* error getting name */
+																																				}
+																																		}
+
+
+																																	if (CopyImageFile (full_image_filename_s, current_study_id_s, study_index, image_name_s, &image_url_s, &thumbnail_url_s, data_p))
+																																		{
+																																			PlotCacheNode *cache_node_p = GetCachedPlotForStudyIndex (cached_plots_p, study_index, current_study_p, mongo_p, data_p);
+
+																																			if (cache_node_p)
+																																				{
+																																					/* The Plot is saved later by SaveAndClearCachedPlots () */
+																																					if (AddImageToPlot (cache_node_p -> pcn_plot_p, &image_date, image_index, wavelength, image_name_s, image_url_s, thumbnail_url_s))
+																																						{
+																																							++ (cache_node_p -> pcn_num_new_images);
+																																						}
+																																					else
+																																						{
+																																							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "AddImageToPlot () failed for \"%s\"", full_image_filename_s);
+																																						}
+																																				}
+																																			else
+																																				{
+																																					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to get plot for study index " UINT32_FMT " from study \"%s\"", study_index, current_study_p -> st_name_s);
+																																				}
+
+
+																																			FreeCopiedString (image_url_s);
+
+																																			if (thumbnail_url_s)
+																																				{
+																																					FreeCopiedString (thumbnail_url_s);
+																																				}
+
+																																		}		/* if (CopyImageFile (full_image_filename_s, current_study_id_s, &image_url_s, &thumbnail_url_s, data_p)) */
+																																	else
+																																		{
+																																			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "CopyImageFile () failed for \"%s\"", full_image_filename_s);
+																																		}
+
+																																	if ((image_name_s != NULL) && (image_name_s != default_image_name_s))
+																																		{
+																																			FreeCopiedString (image_name_s);
+																																		}
+
+																																}		/* if (GetStudyIndex (plot_s, &study_index)) */
+																															else
+																																{
+																																	PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to get study_index from \"%s\"", parts_node_p -> sln_string_s);
+																																}
+
+
+																														}		/* if (GetWavelengthFromString (parts_node_p -> sln_string_s, &wavelength)) */
+																													else
+																														{
+																															PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetWavelengthFromString () found illegal index %lu from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
+
+																														}
+
+																												}		/* if (temp >= 0) */
+																											else
+																												{
+																													PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetImageIndex () found illegal index %lu from \"%s\"", temp, local_image_filename_s);
+																												}
+
+
+																										}		/* if (GetImageIndex (parts_node_p -> sln_string_s, &temp)) */
+																									else
+																										{
+																											PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetImageIndex () failed for \"%s\" from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
+																										}
+
+
+																								}		/* if (SetTimeFromDDMMYYString (&image_date, date_s)) */
+																							else
+																								{
+																									PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "SetTimeFromDDMMYYString () failed for \"%s\" from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
+																								}
+
+																						}		/* if (current_study_p) */
+
+
+																				}		/* if (code_s) */
+																			else
+																				{
+																					PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "No code found for \"%s\"", local_image_filename_s);
+																				}
+
+																		}		/* if (parts_p -> ll_size == PA_NUM_PARTS) */
+																	else
+																		{
+																			PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "parts_p found %lu parts for \"%s\"", parts_p -> ll_size, local_image_filename_s);
+																		}
+
+																	FreeLinkedList (parts_p);
+																}		/* if (parts_p) */
+															else
+																{
+																	PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "ParseStringToStringLinkedList () failed for \"%s\"", local_image_filename_s);
+																}
+
+															node_p = (StringListNode *) (node_p -> sln_node.ln_next_p);
+														}		/* while (node_p) */
+
+
+													if (current_study_p)
+														{
+															/* Save the final Study's Plots */
+															num_successes += SaveAndClearCachedPlots (cached_plots_p, mongo_p, data_p);
+
+															FreeStudy (current_study_p);
+														}
+
+													if (current_code_s)
+														{
+															FreeCopiedString (current_code_s);
+														}
+
+													if (num_successes == files_p -> ll_size)
+														{
+															status = OS_SUCCEEDED;
+														}
+													else if (num_successes > 0)
+														{
+															status = OS_PARTIALLY_SUCCEEDED;
+														}
+
+
+													/*
+													 * These Studies have been updated so clear any cached versions
+													 */
+													clear_cached_studies_status = RemoveCachedStudies (study_ids_p, data_p);
+
+													FreeLinkedList (study_ids_p);
+												}		/* if (study_ids_p) */
+											else
+												{
+
+												}
+
+											FreeLinkedList (cached_plots_p);
+
+										}		/* if (cached_plots_p) */
+									else
+										{
+											AddGeneralErrorMessageToServiceJob (job_p, "Failed to allocate memory to import images");
+											PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "AllocateLinkedList () failed for importing images from \"%s\"", import_path_s);
+										}
+
 									FreeMongoTool (mongo_p);
+								}		/* if (mongo_p) */
+							else
+								{
+									AddGeneralErrorMessageToServiceJob (job_p, "Failed to get tool to connect to database");
+									PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "AllocateMongoTool () failed for importing images from \"%s\"", import_path_s);
 								}
-
-
-
 
 
 						}		/* if (LinkedListSort (files_p, SortByName)) */
@@ -1344,47 +1366,47 @@ static unsigned char *OrientImage (const unsigned char * const src_p, const int 
 							int src_y;
 
 							switch (orientation)
-								{
-									case 2:		/* mirrored horizontally */
-										src_x = src_width - 1 - x;
-										src_y = y;
-										break;
+							{
+								case 2:		/* mirrored horizontally */
+									src_x = src_width - 1 - x;
+									src_y = y;
+									break;
 
-									case 3:		/* rotated 180 */
-										src_x = src_width - 1 - x;
-										src_y = src_height - 1 - y;
-										break;
+								case 3:		/* rotated 180 */
+									src_x = src_width - 1 - x;
+									src_y = src_height - 1 - y;
+									break;
 
-									case 4:		/* mirrored vertically */
-										src_x = x;
-										src_y = src_height - 1 - y;
-										break;
+								case 4:		/* mirrored vertically */
+									src_x = x;
+									src_y = src_height - 1 - y;
+									break;
 
-									case 5:		/* transposed */
-										src_x = y;
-										src_y = x;
-										break;
+								case 5:		/* transposed */
+									src_x = y;
+									src_y = x;
+									break;
 
-									case 6:		/* needs rotating 90 clockwise */
-										src_x = y;
-										src_y = src_height - 1 - x;
-										break;
+								case 6:		/* needs rotating 90 clockwise */
+									src_x = y;
+									src_y = src_height - 1 - x;
+									break;
 
-									case 7:		/* transversed */
-										src_x = src_width - 1 - y;
-										src_y = src_height - 1 - x;
-										break;
+								case 7:		/* transversed */
+									src_x = src_width - 1 - y;
+									src_y = src_height - 1 - x;
+									break;
 
-									case 8:		/* needs rotating 90 anticlockwise */
-										src_x = src_width - 1 - y;
-										src_y = x;
-										break;
+								case 8:		/* needs rotating 90 anticlockwise */
+									src_x = src_width - 1 - y;
+									src_y = x;
+									break;
 
-									default:
-										src_x = x;
-										src_y = y;
-										break;
-								}
+								default:
+									src_x = x;
+									src_y = y;
+									break;
+							}
 
 							memcpy (dest_pixel_p, src_p + (((size_t) src_y * src_width) + src_x) * num_channels, num_channels);
 							dest_pixel_p += num_channels;
