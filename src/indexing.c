@@ -245,7 +245,7 @@ Service *GetFieldTrialIndexingService (GrassrootsServer *grassroots_p)
 }
 
 
-OperationStatus RemoveCachedStudies (LinkedList *entries_p, FieldTrialServiceData *data_p)
+OperationStatus RemoveCachedStudies (LinkedList *entries_p, const FieldTrialServiceData * const data_p)
 {
 	OperationStatus status = OS_IDLE;
 	StringListNode *node_p = (StringListNode *) (entries_p -> ll_head_p);
@@ -257,13 +257,20 @@ OperationStatus RemoveCachedStudies (LinkedList *entries_p, FieldTrialServiceDat
 
 			if (filename_s)
 				{
-					if (RemoveFile (filename_s))
+					/*
+					 * If the Study isn't cached, there's nothing to remove
+					 */
+					if (!IsPathValid (filename_s))
+						{
+							++ num_removed;
+						}
+					else if (RemoveFile (filename_s))
 						{
 							++ num_removed;
 						}
 					else
 						{
-							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to remove file \"%s\"", node_p -> sln_string_s);
+							PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to remove file \"%s\"", filename_s);
 						}
 
 					if (filename_s != node_p -> sln_string_s)

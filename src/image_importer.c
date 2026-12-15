@@ -228,7 +228,8 @@ OperationStatus RunImportImages (const char * const import_path_s, ServiceJob *j
 
 															if (parts_p)
 																{
-																	if (parts_p -> ll_size >= PA_PLOT)
+																	/* We need at least the code, date, flight, wavelength and plot parts */
+																	if (parts_p -> ll_size > PA_PLOT)
 																		{
 																			StringListNode *parts_node_p = (StringListNode *) (parts_p -> ll_head_p);
 																			const char *code_s = parts_node_p -> sln_string_s;
@@ -398,14 +399,14 @@ OperationStatus RunImportImages (const char * const import_path_s, ServiceJob *j
 																														}		/* if (GetWavelengthFromString (parts_node_p -> sln_string_s, &wavelength)) */
 																													else
 																														{
-																															PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetWavelengthFromString () found illegal index %lu from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
+																															PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetWavelengthFromString () found illegal wavelength \"%s\" from \"%s\"", parts_node_p -> sln_string_s, local_image_filename_s);
 
 																														}
 
 																												}		/* if (temp >= 0) */
 																											else
 																												{
-																													PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetImageIndex () found illegal index %lu from \"%s\"", temp, local_image_filename_s);
+																													PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "GetImageIndex () found illegal index %d from \"%s\"", temp, local_image_filename_s);
 																												}
 
 
@@ -431,10 +432,10 @@ OperationStatus RunImportImages (const char * const import_path_s, ServiceJob *j
 																					PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "No code found for \"%s\"", local_image_filename_s);
 																				}
 
-																		}		/* if (parts_p -> ll_size == PA_NUM_PARTS) */
+																		}		/* if (parts_p -> ll_size > PA_PLOT) */
 																	else
 																		{
-																			PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "parts_p found %lu parts for \"%s\"", parts_p -> ll_size, local_image_filename_s);
+																			PrintErrors (STM_LEVEL_WARNING, __FILE__, __LINE__, "parts_p found " UINT32_FMT " parts for \"%s\"", parts_p -> ll_size, local_image_filename_s);
 																		}
 
 																	FreeLinkedList (parts_p);
@@ -474,7 +475,12 @@ OperationStatus RunImportImages (const char * const import_path_s, ServiceJob *j
 													/*
 													 * These Studies have been updated so clear any cached versions
 													 */
-													clear_cached_studies_status = RemoveCachedStudies (study_ids_p, data_p);
+													if ((num_successes > 0) && (study_ids_p -> ll_size > 0))
+														{
+															clear_cached_studies_status = RemoveCachedStudies (study_ids_p, data_p);
+
+															MergeOperationStatuses (&status, clear_cached_studies_status);
+														}
 
 													FreeLinkedList (study_ids_p);
 												}		/* if (study_ids_p) */
