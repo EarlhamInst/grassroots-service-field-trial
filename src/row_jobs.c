@@ -1202,7 +1202,7 @@ Row *GetRowByStudyIndex (const int32 by_study_index, Study *study_p, const ViewF
 
 																			if (query_json_s)
 																				{
-																					PrintJSONToErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, results_p, UINT32_FMT " results for \"%s\"", query_json_s);
+																					PrintJSONToErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, results_p, UINT32_FMT " results for \"%s\"", num_results, query_json_s);
 																					free (query_json_s);
 
 																					printed_error_flag = true;
@@ -1213,7 +1213,7 @@ Row *GetRowByStudyIndex (const int32 by_study_index, Study *study_p, const ViewF
 
 																	if (!printed_error_flag)
 																		{
-																			PrintJSONToErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, results_p, UINT32_FMT " for row " UINT32_FMT " in study \"%s\"", by_study_index, study_p -> st_name_s);
+																			PrintJSONToErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, results_p, UINT32_FMT " for row " UINT32_FMT " in study \"%s\"", num_results, by_study_index, study_p -> st_name_s);
 																		}
 
 																}
