@@ -44,6 +44,9 @@ static bool SetValidPlotImages (const Plot *plot_p, json_t *plot_json_p, const V
 static bool AddValidPlotImageSet (const ImageSet *image_p, json_t *images_json_p, const ViewFormat vf);
 
 
+static int SortImageSetNodes (const void *v0_p, const void *v1_p);
+
+
 
 Plot *AllocatePlot (bson_oid_t *id_p, const struct tm *sowing_date_p, const struct tm *harvest_date_p, const double64 *width_p, const double64 *length_p, const uint32 row_index,
 										const uint32 column_index, const char *treatments_s, const char *comment_s,
@@ -570,6 +573,42 @@ json_t *GetPlotAsJSON (Plot *plot_p, const ViewFormat format, JSONProcessor *pro
 		}		/* if (plot_json_p) */
 
 	return NULL;
+}
+
+
+
+
+bool SortImageSets (Plot *plot_p, int (*compare_nodes_fn) (const void *v0_p, const void *v1_p))
+{
+	bool success_flag = false;
+	const uint32 num_image_sets = plot_p -> pl_images_p -> ll_size;
+
+	if (num_image_sets > 0)
+		{
+			if (!compare_nodes_fn)
+				{
+					compare_nodes_fn = SortImageSetNodes;
+				}
+
+			if (LinkedListSort (plot_p -> pl_images_p, compare_nodes_fn))
+				{
+					success_flag = true;
+				}		/* if (LinkedListSort (plot_p -> pl_images_p, compare_nodes_fn)) */
+			else
+				{
+					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "LinkedListSort () for the image sets of plot [" UINT32_FMT ", " UINT32_FMT "] in \"%s\" failed",
+											 plot_p -> pl_row_index, plot_p -> pl_column_index, plot_p -> pl_parent_p -> st_name_s);
+
+				}
+
+		}
+	else
+		{
+			/* nothing to do */
+			success_flag = true;
+		}
+
+	return success_flag;
 }
 
 
@@ -1136,4 +1175,14 @@ static bool AddValidPlotImageSet (const ImageSet *image_p, json_t *images_json_p
 
 
 	return success_flag;
+}
+
+
+
+static int SortImageSetNodes (const void *v0_p, const void *v1_p)
+{
+	const ImageSet * const is0_p = (* ((const ImageSetNode **) v0_p)) -> isn_image_p;
+	const ImageSet * const is1_p = (* ((const ImageSetNode **) v1_p)) -> isn_image_p;
+
+	return CompareImageSets (is0_p, is1_p);
 }

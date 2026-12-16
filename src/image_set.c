@@ -345,7 +345,28 @@ void FreeImageSetNode (ListItem *node_p)
 int CompareImageSets (const ImageSet * const is0_p, const ImageSet * const is1_p)
 {
 	const bool dates_only_flag = true;
-	int res = CompareDates (is0_p -> is_date_p, is1_p -> is_date_p, dates_only_flag);
+	int res = 0;
+
+	if (is0_p -> is_date_p)
+		{
+			if (is1_p -> is_date_p)
+				{
+					res = CompareDates (is0_p -> is_date_p, is1_p -> is_date_p, dates_only_flag);
+				}
+			else
+				{
+					res = -1;
+				}
+
+		}
+	else
+		{
+			if (is1_p -> is_date_p)
+				{
+					res = 1;
+				}
+		}
+
 
 	if (res == 0)
 		{

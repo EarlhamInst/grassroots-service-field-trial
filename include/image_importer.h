@@ -21,6 +21,9 @@ extern "C"
 DFW_FIELD_TRIAL_SERVICE_LOCAL	OperationStatus RunImportImages (const char * const import_path_s, ServiceJob *job_p, const FieldTrialServiceData * const data_p);
 
 
+DFW_FIELD_TRIAL_SERVICE_LOCAL	OperationStatus OrderImagesByDate (const char * const study_id_s, ServiceJob *job_p, const FieldTrialServiceData * const data_p);
+
+
 #ifdef __cplusplus
 }
 #endif

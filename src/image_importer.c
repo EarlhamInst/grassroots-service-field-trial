@@ -154,6 +154,94 @@ static const char * const S_THUMBNAILS_DIR_S = "thumbnails";
 
 
 
+OperationStatus OrderImagesByDate (const char * const study_id_s, ServiceJob *job_p, const FieldTrialServiceData * const data_p)
+{
+	OperationStatus status = OS_FAILED;
+	const ViewFormat vf = VF_STORAGE;
+	Study *study_p = GetStudyByIdString (study_id_s, vf, data_p);
+
+	if (study_p)
+		{
+			if (GetStudyPlots (study_p, vf, data_p))
+				{
+					if (study_p -> st_plots_p -> ll_size > 0)
+						{
+							MongoTool *mongo_p = GetConfiguredMongoTool (data_p, NULL);
+
+							if (mongo_p)
+								{
+									PlotNode *plot_node_p = (PlotNode *) (study_p -> st_plots_p -> ll_head_p);
+									uint32 num_successes = 0;
+
+									while (plot_node_p)
+										{
+											Plot *plot_p = plot_node_p -> pn_plot_p;
+
+											if (SortImageSets (plot_p, NULL))
+												{
+													if (SavePlot (plot_p, mongo_p, data_p))
+														{
+															++ num_successes;
+														}
+													else
+														{
+															PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "SavePlot () for plot [" UINT32_FMT ", " UINT32_FMT "] in \"%s\" failed",
+																					 plot_p -> pl_row_index, plot_p -> pl_column_index, plot_p -> pl_parent_p -> st_name_s);
+
+														}
+
+												}
+											else
+												{
+													PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "SortImageSets () for the image sets of plot [" UINT32_FMT ", " UINT32_FMT "] in \"%s\" failed",
+																			 plot_p -> pl_row_index, plot_p -> pl_column_index, plot_p -> pl_parent_p -> st_name_s);
+												}
+
+											plot_node_p = (PlotNode *) (plot_node_p -> pn_node.ln_next_p);
+										}		/* while (plot_node_p) */
+
+									if (num_successes == study_p -> st_plots_p -> ll_size)
+										{
+											status = OS_SUCCEEDED;
+										}
+									else if (num_successes > 0)
+										{
+											status = OS_PARTIALLY_SUCCEEDED;
+										}
+
+									FreeMongoTool (mongo_p);
+								}		/* if (mongo_p) */
+							else
+								{
+
+								}
+
+						}		/* if (study_p -> st_plots_p -> ll_size > 0) */
+					else
+						{
+							status = OS_IDLE;
+						}
+
+				}		/* if (GetStudyPlots (study_p, vf, data_p)) */
+			else
+				{
+					AddGeneralErrorMessageToServiceJob (job_p, "Failed to get study plots");
+					PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to get plots for study with id \"%s\"", study_id_s);
+				}
+
+			FreeStudy (study_p);
+		}		/* if (study_p) */
+	else
+		{
+			AddGeneralErrorMessageToServiceJob (job_p, "Failed to find study");
+			PrintErrors (STM_LEVEL_SEVERE, __FILE__, __LINE__, "Failed to get study with id \"%s\"", study_id_s);
+		}
+
+	return status;
+}
+
+
+
 OperationStatus RunImportImages (const char * const import_path_s, ServiceJob *job_p, const FieldTrialServiceData * const data_p)
 {
 	OperationStatus status = OS_FAILED_TO_START;

@@ -126,6 +126,7 @@ static NamedParameterType S_ADD_MONGODB_INDEXES = { "SS Add MongoDB Indexes", PT
 
 static NamedParameterType S_IMPORT_IMAGES = { "SS Import Images", PT_STRING };
 
+static NamedParameterType S_SORT_IMAGES = { "SS Sort Images", PT_STRING };
 
 /*
  * BrAPI import parameters
@@ -1450,6 +1451,21 @@ static ServiceJobSet *RunFieldTrialIndexingService (Service *service_p, Paramete
 
 
 					/*
+					 * Sort Images
+					 */
+					if (GetCurrentStringParameterValueFromParameterSet (param_set_p, S_SORT_IMAGES.npt_name_s, &id_s))
+						{
+							if (!IsStringEmpty (id_s))
+								{
+									OperationStatus s = OrderImagesByDate (id_s, job_p, data_p);
+
+									MergeServiceJobStatus (job_p, s);
+
+								}
+						}
+
+
+					/*
 					 * Import from a BrAPI server such as BreedBase
 					 */
 					if (GetCurrentStringParameterValueFromParameterSet (param_set_p, S_BRAPI_URL.npt_name_s, &id_s))
@@ -1632,6 +1648,7 @@ static bool GetIndexingParameterTypeForNamedParameter (const Service * UNUSED_PA
 			S_GENERATE_STUDY_METADATA,
 			S_ADD_MONGODB_INDEXES,
 			S_IMPORT_IMAGES,
+			S_SORT_IMAGES,
 			S_BRAPI_URL,
 			S_BRAPI_TOKEN,
 			S_BRAPI_PROGRAM_ID,
@@ -1697,21 +1714,27 @@ static ParameterSet *GetFieldTrialIndexingServiceParameters (Service *service_p,
 																																				{
 																																					if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, manager_group_p, S_IMPORT_IMAGES.npt_type, S_IMPORT_IMAGES.npt_name_s, "Import Images", "Import a folder of images for a Study's Plots", NULL, PL_ALL)) != NULL)
 																																						{
-																																							ParameterGroup *brapi_group_p = CreateAndAddParameterGroupToParameterSet ("BrAPI Import", false, data_p, params_p);
 
-																																							if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, brapi_group_p, S_BRAPI_URL.npt_type, S_BRAPI_URL.npt_name_s, "BrAPI server", "The root of a BrAPI v2 server such as BreedBase to import Programmes, Trials, Studies, Plots and Observations from, e.g. https://wheat.triticeaetoolbox.org/brapi/v2", NULL, PL_ALL)) != NULL)
+																																							if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, manager_group_p, S_SORT_IMAGES.npt_type, S_SORT_IMAGES.npt_name_s, "Sort Images", "Sort a Plot's ImageSets", NULL, PL_ALL)) != NULL)
 																																								{
-																																									if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, brapi_group_p, S_BRAPI_TOKEN.npt_type, S_BRAPI_TOKEN.npt_name_s, "Access token", "An optional bearer token for BrAPI servers that need authentication", NULL, PL_ALL)) != NULL)
+																																									ParameterGroup *brapi_group_p = CreateAndAddParameterGroupToParameterSet ("BrAPI Import", false, data_p, params_p);
+
+																																									if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, brapi_group_p, S_BRAPI_URL.npt_type, S_BRAPI_URL.npt_name_s, "BrAPI server", "The root of a BrAPI v2 server such as BreedBase to import Programmes, Trials, Studies, Plots and Observations from, e.g. https://wheat.triticeaetoolbox.org/brapi/v2", NULL, PL_ALL)) != NULL)
 																																										{
-																																											if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, brapi_group_p, S_BRAPI_PROGRAM_ID.npt_type, S_BRAPI_PROGRAM_ID.npt_name_s, "Program Id", "The programDbId of the single program to import. Leave this empty to import all of them.", NULL, PL_ALL)) != NULL)
+																																											if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, brapi_group_p, S_BRAPI_TOKEN.npt_type, S_BRAPI_TOKEN.npt_name_s, "Access token", "An optional bearer token for BrAPI servers that need authentication", NULL, PL_ALL)) != NULL)
 																																												{
-																																													if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, brapi_group_p, S_BRAPI_GENE_BANK.npt_type, S_BRAPI_GENE_BANK.npt_name_s, "Gene Bank", "The name of the Gene Bank to add any new germplasm to. Leave this empty to use the GRU.", NULL, PL_ALL)) != NULL)
+																																													if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, brapi_group_p, S_BRAPI_PROGRAM_ID.npt_type, S_BRAPI_PROGRAM_ID.npt_name_s, "Program Id", "The programDbId of the single program to import. Leave this empty to import all of them.", NULL, PL_ALL)) != NULL)
 																																														{
-																																															return params_p;
+																																															if ((param_p = EasyCreateAndAddStringParameterToParameterSet (data_p, params_p, brapi_group_p, S_BRAPI_GENE_BANK.npt_type, S_BRAPI_GENE_BANK.npt_name_s, "Gene Bank", "The name of the Gene Bank to add any new germplasm to. Leave this empty to use the GRU.", NULL, PL_ALL)) != NULL)
+																																																{
+																																																	return params_p;
+																																																}
 																																														}
 																																												}
 																																										}
+
 																																								}
+
 																																						}
 																																				}
 																																		}

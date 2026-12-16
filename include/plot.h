@@ -184,6 +184,9 @@ DFW_FIELD_TRIAL_SERVICE_LOCAL bool AddImageSetToPlotByParts (Plot *plot_p, const
 DFW_FIELD_TRIAL_SERVICE_LOCAL bool AddImageSetToPlot (Plot *plot_p, ImageSet *image_p);
 
 
+DFW_FIELD_TRIAL_SERVICE_LOCAL bool SortImageSets (Plot *plot_p, int (*compare_nodes_fn) (const void *v0_p, const void *v1_p));
+
+
 DFW_FIELD_TRIAL_SERVICE_LOCAL json_t *GetPlotAsJSON (Plot *plot_p, const ViewFormat format, JSONProcessor *processor_p, const FieldTrialServiceData *data_p);
 
 
